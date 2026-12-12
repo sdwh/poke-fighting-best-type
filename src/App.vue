@@ -44,6 +44,67 @@ const showSettings = ref(false);
 const lastMultiplier = ref(1);
 const lastPoints = ref(0);
 const selectedType = ref<PokemonType | null>(null);
+const typedInput = ref('');
+const inputShake = ref(false);
+
+const TYPE_ALIASES: Record<PokemonType, string[]> = {
+  normal: ['normal', 'nomaru', 'no-maru', 'noomaru'],
+  fire: ['fire', 'honoo', 'hono'],
+  water: ['water', 'mizu', 'midu'],
+  electric: ['electric', 'denki'],
+  grass: ['grass', 'kusa'],
+  ice: ['ice', 'koori', 'kori'],
+  fighting: ['fighting', 'kakutou', 'kakuto'],
+  poison: ['poison', 'doku'],
+  ground: ['ground', 'jimen', 'zimen'],
+  flying: ['flying', 'hikou', 'hiko'],
+  psychic: ['psychic', 'esupa', 'esupaa', 'esupa-'],
+  bug: ['bug', 'mushi', 'musi'],
+  rock: ['rock', 'iwa'],
+  ghost: ['ghost', 'gosuto', 'goosuto', 'go-suto'],
+  dragon: ['dragon', 'doragon'],
+  dark: ['dark', 'aku'],
+  steel: ['steel', 'hagane'],
+  fairy: ['fairy', 'feari', 'fearii', 'feari-'],
+};
+
+const matchedTypes = computed<PokemonType[]>(() => {
+  const q = typedInput.value.trim().toLowerCase();
+  if (!q) return [];
+
+  const exact = ALL_TYPES.filter(type => TYPE_ALIASES[type].includes(q));
+  if (exact.length > 0) return exact;
+
+  return ALL_TYPES.filter(type => TYPE_ALIASES[type].some(alias => alias.startsWith(q)));
+});
+
+const resolvedTypedType = computed<PokemonType | null>(() => {
+  return matchedTypes.value.length === 1 ? matchedTypes.value[0] : null;
+});
+
+const typedGhostSuffix = computed<string>(() => {
+  const q = typedInput.value.trim().toLowerCase();
+  if (!q || matchedTypes.value.length === 0) return '';
+
+  const preferJa = gameState.value.language === 'ja';
+  const candidates = matchedTypes.value;
+
+  const getOrderedAliases = (type: PokemonType) => {
+    const [en, ...ja] = TYPE_ALIASES[type];
+    return preferJa ? [...ja, en] : [en, ...ja];
+  };
+
+  for (const type of candidates) {
+    if (TYPE_ALIASES[type].includes(q)) return '';
+  }
+
+  for (const type of candidates) {
+    const match = getOrderedAliases(type).find(alias => alias.startsWith(q));
+    if (match) return match.slice(q.length);
+  }
+
+  return '';
+});
 
 const gameState = ref<GameState>({
   score: 0,
@@ -89,6 +150,18 @@ const bestTypesForCurrent = computed(() => {
   return { types, multiplier: maxM };
 });
 
+const weaknessesForCurrent = computed(() => {
+  if (!currentPokemon.value) return { x4: [] as PokemonType[], x2: [] as PokemonType[] };
+  const x4: PokemonType[] = [];
+  const x2: PokemonType[] = [];
+  ALL_TYPES.forEach(type => {
+    const m = calculateMultiplier(type, currentPokemon.value!.types);
+    if (m === 4) x4.push(type);
+    else if (m === 2) x2.push(type);
+  });
+  return { x4, x2 };
+});
+
 let lastTouchEnd = 0;
 const handleTouchEnd = (event: TouchEvent) => {
   const now = Date.now();
@@ -98,6 +171,61 @@ const handleTouchEnd = (event: TouchEvent) => {
   lastTouchEnd = now;
 };
 
+const handleKeyDown = (event: KeyboardEvent) => {
+  if (showSettings.value || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target as HTMLElement | null;
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+
+  if (event.key === 'Escape') {
+    if (typedInput.value) {
+      event.preventDefault();
+      typedInput.value = '';
+    }
+    return;
+  }
+
+  if (showResult.value) {
+    if (event.key === 'Enter' && !event.repeat && !loading.value) {
+      event.preventDefault();
+      fetchNewPokemon();
+    }
+    return;
+  }
+
+  if (loading.value || !currentPokemon.value) return;
+
+  if (event.key === 'Backspace') {
+    if (typedInput.value) {
+      event.preventDefault();
+      typedInput.value = typedInput.value.slice(0, -1);
+    }
+    return;
+  }
+
+  if (event.key === 'Enter') {
+    if (!typedInput.value) return;
+    event.preventDefault();
+    if (resolvedTypedType.value) {
+      const targetType = resolvedTypedType.value;
+      typedInput.value = '';
+      handleTypeSelect(targetType);
+    } else {
+      inputShake.value = false;
+      requestAnimationFrame(() => {
+        inputShake.value = true;
+      });
+    }
+    return;
+  }
+
+  if (/^[a-zA-Z-]$/.test(event.key)) {
+    event.preventDefault();
+    if (typedInput.value.length < 16) {
+      typedInput.value += event.key.toLowerCase();
+    }
+  }
+};
+
 onMounted(() => {
   const saved = localStorage.getItem('poke_type_master_v3');
   if (saved) {
@@ -105,10 +233,12 @@ onMounted(() => {
   }
   fetchNewPokemon();
   document.addEventListener('touchend', handleTouchEnd, false);
+  window.addEventListener('keydown', handleKeyDown);
 });
 
 onUnmounted(() => {
   document.removeEventListener('touchend', handleTouchEnd, false);
+  window.removeEventListener('keydown', handleKeyDown);
 });
 
 const saveGame = () => {
@@ -126,6 +256,7 @@ const fetchNewPokemon = async () => {
   loading.value = true;
   showResult.value = false;
   selectedType.value = null;
+  typedInput.value = '';
   
   try {
     // 優先挑選未回答過的
@@ -349,22 +480,32 @@ const getStatColor = (key: string) => {
 
       <div class="feedback" v-if="showResult" :class="lastPoints > 0 ? 'pos' : (lastPoints < 0 ? 'neg' : 'neu')">
         <div class="result-title">{{ getEffectText(lastMultiplier) }}</div>
-        
-        <div v-if="bestTypesForCurrent.multiplier === 4" class="hint-4x">
-          {{ t.hint_4x }}
+
+        <div class="weakness-list" v-if="weaknessesForCurrent.x4.length > 0 || weaknessesForCurrent.x2.length > 0">
+          <div v-if="weaknessesForCurrent.x4.length > 0" class="weakness-row">
+            <span class="mult-badge mult-4x">4x</span>
+            <div class="weakness-types">
+              <span v-for="type in weaknessesForCurrent.x4" :key="type" class="mini-type" :style="{ backgroundColor: TYPE_COLORS[type] }">
+                <img v-if="gameState.useIcons" :src="getTypeIcon(type)" class="mini-icon" :alt="type" />
+                {{ (t as any).typeNames[type] }}
+              </span>
+            </div>
+          </div>
+
+          <div v-if="weaknessesForCurrent.x2.length > 0" class="weakness-row">
+            <span class="mult-badge mult-2x">2x</span>
+            <div class="weakness-types">
+              <span v-for="type in weaknessesForCurrent.x2" :key="type" class="mini-type" :style="{ backgroundColor: TYPE_COLORS[type] }">
+                <img v-if="gameState.useIcons" :src="getTypeIcon(type)" class="mini-icon" :alt="type" />
+                {{ (t as any).typeNames[type] }}
+              </span>
+            </div>
+          </div>
         </div>
 
-        <div class="best-hint" v-if="lastMultiplier < bestTypesForCurrent.multiplier">
-          {{ t.best }}:
-          <span v-for="type in bestTypesForCurrent.types" :key="type" class="mini-type" :style="{ backgroundColor: TYPE_COLORS[type] }">
-            <img v-if="gameState.useIcons" :src="getTypeIcon(type)" class="mini-icon" :alt="type" />
-            {{ (t as any).typeNames[type] }}
-          </span>
-          ({{ bestTypesForCurrent.multiplier }}x)
-        </div>
-
-        <div class="result-score">{{ lastPoints > 0 ? '+' : '' }}{{ lastPoints }}</div>
-        <button @click="fetchNewPokemon" class="next-btn">{{ t.next }}</button>
+        <button @click="fetchNewPokemon" class="next-btn">
+          {{ t.next }} <kbd class="next-key-hint">Enter ↵</kbd>
+        </button>
       </div>
 
       <div class="type-grid" :class="[gameState.layoutMode, { disabled: showResult }]">
@@ -406,6 +547,39 @@ const getStatColor = (key: string) => {
         </div>
       </div>
     </footer>
+
+    <div
+      v-if="typedInput"
+      class="keyboard-hud"
+      :class="{ shake: inputShake, invalid: matchedTypes.length === 0 }"
+      @animationend="inputShake = false"
+    >
+      <div class="hud-main">
+        <span class="hud-typed">{{ typedInput }}<span v-if="typedGhostSuffix" class="hud-ghost">{{ typedGhostSuffix }}</span></span>
+        <span
+          v-if="resolvedTypedType"
+          class="mini-type hud-match"
+          :style="{ backgroundColor: TYPE_COLORS[resolvedTypedType] }"
+        >
+          <img v-if="gameState.useIcons" :src="getTypeIcon(resolvedTypedType)" class="mini-icon" :alt="resolvedTypedType" />
+          {{ (t as any).typeNames[resolvedTypedType] }}
+        </span>
+      </div>
+      <div v-if="matchedTypes.length > 1" class="hud-candidates">
+        <span
+          v-for="type in matchedTypes.slice(0, 4)"
+          :key="type"
+          class="mini-type"
+          :style="{ backgroundColor: TYPE_COLORS[type] }"
+        >
+          {{ (t as any).typeNames[type] }}
+        </span>
+      </div>
+      <div class="hud-hints">
+        <span v-if="resolvedTypedType"><kbd>Enter</kbd></span>
+        <button type="button" class="hud-esc" @click="typedInput = ''"><kbd>Esc</kbd></button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -565,11 +739,45 @@ h1 { font-size: 1.1rem; margin: 0; color: #ffcb05; text-shadow: 2px 2px #3b4cca;
 .feedback.neg { background: rgba(248, 113, 113, 0.15); border: 1px solid #f87171; }
 .feedback.neu { background: rgba(156, 163, 175, 0.15); border: 1px solid #9ca3af; }
 
-.result-title { font-weight: 800; font-size: 1rem; margin-bottom: 3px; }
-.result-score { font-size: 1.3rem; font-weight: 900; margin: 5px 0; }
+.result-title { font-weight: 800; font-size: 1rem; margin-bottom: 8px; }
 
-.hint-4x { color: #fbbf24; font-weight: 800; font-size: 0.8rem; margin: 3px 0; }
-.best-hint { font-size: 0.8rem; color: #ddd; margin: 3px 0; }
+.weakness-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.weakness-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.weakness-types {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+}
+.mult-badge {
+  font-size: 0.72rem;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  min-width: 28px;
+}
+.mult-4x {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fbbf24;
+  border: 1px solid #fbbf24;
+}
+.mult-2x {
+  background: rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
 
 .mini-type {
   display: inline-flex;
@@ -584,6 +792,9 @@ h1 { font-size: 1.1rem; margin: 0; color: #ffcb05; text-shadow: 2px 2px #3b4cca;
 }
 
 .next-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: #3b4cca;
   color: white;
   border: none;
@@ -592,6 +803,21 @@ h1 { font-size: 1.1rem; margin: 0; color: #ffcb05; text-shadow: 2px 2px #3b4cca;
   font-weight: 800;
   cursor: pointer;
   margin-top: 5px;
+}
+.next-key-hint {
+  display: none;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  font-family: inherit;
+}
+@media (hover: hover) and (pointer: fine) {
+  .next-key-hint {
+    display: inline-block;
+  }
 }
 
 .type-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -644,6 +870,81 @@ footer h3 { font-size: 0.85rem; color: #888; margin-bottom: 8px; }
 @keyframes slideDown {
   from { opacity: 0; transform: translateY(-10px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes hudShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}
+
+.keyboard-hud {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 100;
+  background: rgba(30, 30, 30, 0.94);
+  border: 1px solid #555;
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(8px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 140px;
+}
+.keyboard-hud.invalid {
+  border-color: #ef4444;
+}
+.keyboard-hud.shake {
+  animation: hudShake 0.2s ease-in-out;
+}
+.hud-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hud-typed {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #ffcb05;
+  letter-spacing: 0.5px;
+}
+.hud-ghost {
+  color: rgba(255, 255, 255, 0.35);
+  font-weight: 600;
+}
+.hud-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.hud-hints {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 0.65rem;
+  color: #aaa;
+}
+.hud-esc {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.keyboard-hud kbd {
+  background: #3a3a3a;
+  border: 1px solid #666;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: inherit;
+  font-size: 0.65rem;
+  color: #e5e7eb;
 }
 
 @media (min-width: 400px) {

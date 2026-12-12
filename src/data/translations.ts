@@ -28,6 +28,8 @@ export const TRANSLATIONS = {
     layoutMode: "Layout Mode",
     compact: "Compact",
     relaxed: "Relaxed",
+    offlineReady: "Offline mode ready",
+    offlineActive: "Offline mode",
     typeNames: {
       normal: "Normal", fire: "Fire", water: "Water", electric: "Electric", grass: "Grass", ice: "Ice",
       fighting: "Fighting", poison: "Poison", ground: "Ground", flying: "Flying", psychic: "Psychic", bug: "Bug",
@@ -63,6 +65,8 @@ export const TRANSLATIONS = {
     layoutMode: "表示モード",
     compact: "コンパクト",
     relaxed: "ゆったり",
+    offlineReady: "オフライン利用可能",
+    offlineActive: "オフライン中",
     typeNames: {
       normal: "ノーマル", fire: "ほのお", water: "みず", electric: "でんき", grass: "くさ", ice: "こおり",
       fighting: "かくとう", poison: "どく", ground: "じめん", flying: "ひこう", psychic: "エスパー", bug: "むし",

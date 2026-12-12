@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { TYPE_CHART, TYPE_COLORS, ALL_TYPES, type PokemonType } from './data/typeChart';
 import { TRANSLATIONS, REGIONS } from './data/translations';
+import { offlineReady, isOnline } from './pwa';
 
 interface Pokemon {
   id: number;
@@ -309,6 +310,10 @@ const getStatColor = (key: string) => {
         </div>
       </div>
 
+      <div v-if="offlineReady || !isOnline" class="pwa-status">
+        ✈️ {{ isOnline ? t.offlineReady : t.offlineActive }}
+      </div>
+
       <div class="settings-actions">
         <button class="reset-btn" @click="resetProgress">
           {{ gameState.language === 'ja' ? '進度リセット' : 'Reset Progress' }}
@@ -467,6 +472,12 @@ h1 { font-size: 1.1rem; margin: 0; color: #ffcb05; text-shadow: 2px 2px #3b4cca;
 .region-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 
 .settings-actions { display: flex; gap: 10px; margin-top: 15px; }
+.pwa-status {
+  margin-top: 10px;
+  font-size: 0.72rem;
+  color: #9ca3af;
+  text-align: center;
+}
 .reset-btn {
   flex: 1;
   padding: 8px;

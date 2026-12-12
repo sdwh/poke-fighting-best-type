@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import { TYPE_CHART, TYPE_COLORS, ALL_TYPES, type PokemonType } from './data/typeChart';
 import { TRANSLATIONS, REGIONS } from './data/translations';
 import { offlineReady, isOnline } from './pwa';
+import { tokenizePokemonName, matchPokemonNameInput } from './utils/nameTyping';
 
 interface Pokemon {
   id: number;
@@ -45,6 +46,7 @@ const lastMultiplier = ref(1);
 const lastPoints = ref(0);
 const selectedType = ref<PokemonType | null>(null);
 const typedInput = ref('');
+const nameInput = ref('');
 const inputShake = ref(false);
 
 const TYPE_ALIASES: Record<PokemonType, string[]> = {
@@ -118,6 +120,18 @@ const gameState = ref<GameState>({
 
 const t = computed(() => TRANSLATIONS[gameState.value.language]);
 
+const currentPokemonNameTokens = computed(() => {
+  if (!currentPokemon.value) return [];
+  return tokenizePokemonName(
+    currentPokemon.value.names[gameState.value.language],
+    gameState.value.language
+  );
+});
+
+const nameMatch = computed(() => {
+  return matchPokemonNameInput(nameInput.value, currentPokemonNameTokens.value);
+});
+
 // 計算當前選擇地區的所有寶可夢 ID 集合
 const currentPool = computed(() => {
   const pool: number[] = [];
@@ -177,7 +191,10 @@ const handleKeyDown = (event: KeyboardEvent) => {
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
 
   if (event.key === 'Escape') {
-    if (typedInput.value) {
+    if (showResult.value && nameInput.value) {
+      event.preventDefault();
+      nameInput.value = '';
+    } else if (!showResult.value && typedInput.value) {
       event.preventDefault();
       typedInput.value = '';
     }
@@ -185,9 +202,42 @@ const handleKeyDown = (event: KeyboardEvent) => {
   }
 
   if (showResult.value) {
-    if (event.key === 'Enter' && !event.repeat && !loading.value) {
+    if (loading.value || !currentPokemon.value) return;
+
+    if (event.key === 'Backspace') {
+      if (nameInput.value) {
+        event.preventDefault();
+        nameInput.value = nameInput.value.slice(0, -1);
+      }
+      return;
+    }
+
+    if (event.key === 'Enter' && !event.repeat) {
       event.preventDefault();
-      fetchNewPokemon();
+      if (!nameInput.value || nameMatch.value.isComplete) {
+        fetchNewPokemon();
+      } else {
+        inputShake.value = false;
+        requestAnimationFrame(() => {
+          inputShake.value = true;
+        });
+      }
+      return;
+    }
+
+    if (event.key === ' ' && nameInput.value.length > 0) {
+      event.preventDefault();
+      if (nameInput.value.length < 32) {
+        nameInput.value += ' ';
+      }
+      return;
+    }
+
+    if (/^[a-zA-Z0-9\-'.:]$/.test(event.key)) {
+      event.preventDefault();
+      if (nameInput.value.length < 32) {
+        nameInput.value += event.key.toLowerCase();
+      }
     }
     return;
   }
@@ -250,6 +300,10 @@ watch(() => gameState.value.selectedRegions, () => {
   fetchNewPokemon();
 }, { deep: true });
 
+watch(() => gameState.value.language, () => {
+  nameInput.value = '';
+});
+
 const fetchNewPokemon = async () => {
   if (currentPool.value.length === 0) return;
   
@@ -257,6 +311,7 @@ const fetchNewPokemon = async () => {
   showResult.value = false;
   selectedType.value = null;
   typedInput.value = '';
+  nameInput.value = '';
   
   try {
     // 優先挑選未回答過的
@@ -308,6 +363,8 @@ const calculateMultiplier = (attackType: PokemonType, defenderTypes: PokemonType
 const handleTypeSelect = (type: PokemonType) => {
   if (showResult.value || !currentPokemon.value) return;
   
+  typedInput.value = '';
+  nameInput.value = '';
   selectedType.value = type;
   const multiplier = calculateMultiplier(type, currentPokemon.value.types);
   let points = 0;
@@ -506,6 +563,9 @@ const getStatColor = (key: string) => {
         <button @click="fetchNewPokemon" class="next-btn">
           {{ t.next }} <kbd class="next-key-hint">Enter ↵</kbd>
         </button>
+        <div class="spell-hint" :class="{ done: nameMatch.isComplete }">
+          {{ nameMatch.isComplete ? `✓ ${currentPokemon.names[gameState.language]}` : t.spellHint }}
+        </div>
       </div>
 
       <div class="type-grid" :class="[gameState.layoutMode, { disabled: showResult }]">
@@ -549,7 +609,7 @@ const getStatColor = (key: string) => {
     </footer>
 
     <div
-      v-if="typedInput"
+      v-if="!showResult && typedInput"
       class="keyboard-hud"
       :class="{ shake: inputShake, invalid: matchedTypes.length === 0 }"
       @animationend="inputShake = false"
@@ -578,6 +638,24 @@ const getStatColor = (key: string) => {
       <div class="hud-hints">
         <span v-if="resolvedTypedType"><kbd>Enter</kbd></span>
         <button type="button" class="hud-esc" @click="typedInput = ''"><kbd>Esc</kbd></button>
+      </div>
+    </div>
+
+    <div
+      v-if="showResult && nameInput && currentPokemon"
+      class="keyboard-hud"
+      :class="{ shake: inputShake, invalid: !nameMatch.isValidPrefix, complete: nameMatch.isComplete }"
+      @animationend="inputShake = false"
+    >
+      <div class="hud-main">
+        <span class="hud-typed">{{ nameInput }}<span v-if="nameMatch.ghostSuffix" class="hud-ghost">{{ nameMatch.ghostSuffix }}</span></span>
+        <span class="hud-name-badge" :class="{ complete: nameMatch.isComplete }">
+          {{ nameMatch.isComplete ? '✓ ' : '' }}{{ currentPokemon.names[gameState.language] }}
+        </span>
+      </div>
+      <div class="hud-hints">
+        <span v-if="nameMatch.isComplete"><kbd>Enter</kbd></span>
+        <button type="button" class="hud-esc" @click="nameInput = ''"><kbd>Esc</kbd></button>
       </div>
     </div>
   </div>
@@ -814,9 +892,22 @@ h1 { font-size: 1.1rem; margin: 0; color: #ffcb05; text-shadow: 2px 2px #3b4cca;
   border: 1px solid rgba(255, 255, 255, 0.28);
   font-family: inherit;
 }
+.spell-hint {
+  display: none;
+  margin-top: 6px;
+  font-size: 0.7rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+.spell-hint.done {
+  color: #4ade80;
+  font-weight: 700;
+}
 @media (hover: hover) and (pointer: fine) {
   .next-key-hint {
     display: inline-block;
+  }
+  .spell-hint {
+    display: block;
   }
 }
 
@@ -896,6 +987,23 @@ footer h3 { font-size: 0.85rem; color: #888; margin-bottom: 8px; }
 }
 .keyboard-hud.invalid {
   border-color: #ef4444;
+}
+.keyboard-hud.complete {
+  border-color: #4ade80;
+}
+.hud-name-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e5e7eb;
+  white-space: nowrap;
+}
+.hud-name-badge.complete {
+  background: rgba(74, 222, 128, 0.2);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.5);
 }
 .keyboard-hud.shake {
   animation: hudShake 0.2s ease-in-out;

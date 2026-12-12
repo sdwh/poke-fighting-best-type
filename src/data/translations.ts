@@ -30,6 +30,7 @@ export const TRANSLATIONS = {
     relaxed: "Relaxed",
     offlineReady: "Offline mode ready",
     offlineActive: "Offline mode",
+    spellHint: "Type name to practice spelling",
     typeNames: {
       normal: "Normal", fire: "Fire", water: "Water", electric: "Electric", grass: "Grass", ice: "Ice",
       fighting: "Fighting", poison: "Poison", ground: "Ground", flying: "Flying", psychic: "Psychic", bug: "Bug",
@@ -67,6 +68,7 @@ export const TRANSLATIONS = {
     relaxed: "ゆったり",
     offlineReady: "オフライン利用可能",
     offlineActive: "オフライン中",
+    spellHint: "ローマ字で名前をタイピング練習",
     typeNames: {
       normal: "ノーマル", fire: "ほのお", water: "みず", electric: "でんき", grass: "くさ", ice: "こおり",
       fighting: "かくとう", poison: "どく", ground: "じめん", flying: "ひこう", psychic: "エスパー", bug: "むし",
